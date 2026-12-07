@@ -1,89 +1,116 @@
-# af3_dep
+# AlphaFold 3 中文部署指南
 
-在 Linux 上原生部署 **AlphaFold 3 v3.0.3**，用 NVIDIA GPU 运行自己的 AF3 JSON。安装脚本共用一套锁定的依赖，启动脚本根据作业实际选择的 GPU 配置推理。随仓的人 GLP‑1(7–37) 与 GLP‑1R 示例包含受体 MSA，可从安装一直走到结构验收。
+在 Linux 上用 NVIDIA GPU 跑通官方 **AlphaFold 3 v3.0.3**。服务器能运行 GPU Docker，可以直接用官方镜像构建配方；集群限制容器，可以用本仓库的 `scripts/install.sh` 安装到个人目录。两种方式都直接运行官方 `run_alphafold.py`。
 
-上游正式支持的单卡配置为 A100 80 GB 和 H100 80 GB。本仓库在 V100 32 GB 完成了示例预测；其他架构的本仓库验证范围见[环境与验收记录](docs/environment.md)。[官方硬件说明](https://github.com/google-deepmind/alphafold3/blob/v3.0.3/docs/performance.md#accelerator-hardware-requirements)
+下文用人 **GLP-1 与 GLP-1R** 演示完整输入、单次预测和结果验收。示例已附受体 MSA，在一张 V100 32 GB 上跑通过，不需要下载序列数据库。
 
-## 选择安装方式
+## 开始前
 
-- **服务器支持 GPU 容器**：可直接按官方 v3.0.3 指南构建镜像并运行预测。使用 Docker 的用户可从安装指南开始；集群提供 Singularity 的用户可直接看对应章节。V100 用户还需在启动容器时传入下文两项参数。[官方 Docker 安装与运行指南](https://github.com/google-deepmind/alphafold3/blob/v3.0.3/docs/installation.md) · [官方 Singularity 步骤](https://github.com/google-deepmind/alphafold3/blob/v3.0.3/docs/installation.md#running-using-singularity-instead-of-docker)
-- **服务器限制容器，或需要原生 Python 环境**：按下一节安装。已有匹配的 AF3 环境和权重时，可直接设置路径并运行示例。
-
-## 原生安装
-
-准备一台 Linux x86_64 GPU 节点，使用与 CUDA 12 运行环境兼容的 NVIDIA 驱动，备好 Conda、GCC/G++ 10 或更新版本、Git、Make、zlib 开发文件、curl、tar 和 gzip。安装阶段需要联网访问 Conda、PyPI、GitHub、GitLab 和 wwPDB。官方建议至少 64 GB 主存。以下命令均从本仓库根目录运行。[官方安装前提](https://github.com/google-deepmind/alphafold3/blob/v3.0.3/docs/installation.md)
+在分配到 GPU 的 Linux 节点运行以下命令。后文命令使用 Bash，工作目录均为本仓库根目录。
 
 ```bash
+git clone https://github.com/cbh2071/af3_dep.git
+cd af3_dep
 nvidia-smi --query-gpu=name,driver_version,memory.total,compute_cap --format=csv
-gcc --version
-g++ --version
-conda --version
+```
+
+**准备权重。** 通过 DeepMind 的申请表获取授权，按获批邮件下载权重，将 `af3.bin.zst` 放进 `~/alphafold3_models/`。已有权重可将下面的 `MODEL_DIR` 指向实际目录。建议机器至少有 64 GB 主存。[权重申请表](https://forms.gle/svvpY4u2jsHEwWYS6) · [官方安装说明](https://github.com/google-deepmind/alphafold3/blob/v3.0.3/docs/installation.md)
+
+```bash
+MODEL_DIR="$HOME/alphafold3_models"
+OUT="$PWD/results/example-01"
+mkdir -p "$OUT"
+```
+
+**看懂示例输入。** [job.json](examples/glp1_glp1r/job.json) 的 A 链是人 GLP-1R 24–463（440 个残基）。其中 `"unpairedMsaPath": "receptor.a3m"` 让 AF3 从 **JSON 所在目录**读取 [receptor.a3m](examples/glp1_glp1r/receptor.a3m) 的 7,479 条比对序列。B 链是 GLP-1(7–37) 游离酸（31 个残基），本例给它空 MSA，两条链都不使用模板。`modelSeeds: [1]` 和下文的 `--num_diffusion_samples=1` 合起来产生一个结构。选择下面一种安装方式即可。
+
+## 路线一：官方 Docker
+
+适用于已安装 Docker、NVIDIA 驱动和 NVIDIA Container Toolkit 的服务器。先验证容器能看到 GPU，再用官方源码构建镜像。构建只需做一次。
+
+```bash
+docker run --rm --gpus all nvidia/cuda:12.6.0-base-ubuntu22.04 nvidia-smi
+git clone --branch v3.0.3 --depth 1 https://github.com/google-deepmind/alphafold3.git "$HOME/alphafold3-v3.0.3"
+docker build -t alphafold3:v3.0.3 -f "$HOME/alphafold3-v3.0.3/docker/Dockerfile" "$HOME/alphafold3-v3.0.3"
+```
+
+在 A100/H100 上可直接运行下面的命令。将**整个示例目录**挂载为 `/input`，容器内的 `job.json` 和 A3M 就在一起。镜像内安装好的 Python 环境直接运行 AF3。
+
+```bash
+docker run --rm --gpus all \
+  -v "$PWD/examples/glp1_glp1r:/input:ro" -v "$MODEL_DIR:/models:ro" -v "$OUT:/output" \
+  alphafold3:v3.0.3 python run_alphafold.py \
+  --json_path=/input/job.json --model_dir=/models --output_dir=/output \
+  --run_data_pipeline=false --num_diffusion_samples=1
+```
+
+**V100 用 Docker** 时，在上面命令的镜像名前加 `-e XLA_FLAGS=--xla_disable_hlo_passes=custom-kernel-fusion-rewriter`，在 `--num_diffusion_samples=1` 后面加 `--flash_attention_implementation=xla`。如需复现实测的统一内存设置，也在镜像名前加 `-e XLA_PYTHON_CLIENT_PREALLOCATE=false -e TF_FORCE_UNIFIED_MEMORY=true -e XLA_CLIENT_MEM_FRACTION=2.0`。已有 Singularity 的集群可用 `--nv` 暴露 GPU，并绑定相同的输入、权重和输出目录。[官方 Dockerfile](https://github.com/google-deepmind/alphafold3/blob/v3.0.3/docker/Dockerfile) · [Singularity 步骤](https://github.com/google-deepmind/alphafold3/blob/v3.0.3/docs/installation.md#running-using-singularity-instead-of-docker)
+
+## 路线二：原生安装
+
+准备 Linux x86_64、兼容 CUDA 12 的 NVIDIA 驱动、Conda、GCC/G++ 10 或更新版本、Make、zlib 开发文件、Git、curl、tar 和 gzip。安装时需要联网。集群有多套编译器时，可先用 `AF3_CC`、`AF3_CXX` 指定配套的 GCC 和 G++ 路径。
+
+```bash
 bash scripts/install.sh
 ```
 
-脚本将 AF3 源码、构建依赖和独立 Python 环境放入 `~/.local/share/af3_dep/`，默认使用 AF3 自带的 `uv.lock`。如果节点提供多套编译器，可先设置 `AF3_CC` 和 `AF3_CXX` 为配套的可执行文件路径。共享集群上请在已分配的 GPU 节点完成最终检查。[环境、空间与排错](docs/environment.md)
-
-**模型参数由每位使用者按 DeepMind 的授权流程取得。** 把获准使用的 `af3.bin.zst` 放到私有目录 `~/alphafold3_models/`，或用 `AF3_MODEL_DIR` 指向已有目录。此仓库只提供部署工具和示例输入。[官方申请与使用条款](https://github.com/google-deepmind/alphafold3/blob/v3.0.3/docs/installation.md#obtaining-model-parameters)
-
-## 按 GPU 选择参数
-
-`run.sh` 读取 JAX 可见设备列表，默认使用其中第 0 张卡。集群已设置 `CUDA_VISIBLE_DEVICES` 时，保留调度器的设置。单个作业内有多张可见卡时，可用 `AF3_GPU_DEVICE=1` 选择其中第 2 张。启动日志会打印型号、计算能力（CC）、attention 后端、XLA 参数和显存设置。
-
-| 实际选中的 GPU | 脚本自动设置 | 上游依据 |
-| --- | --- | --- |
-| CC ≥ 8.0，如 A100、H100 | 默认 `--flash_attention_implementation=triton`。设置 `--xla_gpu_enable_triton_gemm=false` 规避编译时间过长；这项开关作用于矩阵乘法，Triton attention 仍可使用。 | [编译时间规避参数](https://github.com/google-deepmind/alphafold3/blob/v3.0.3/docs/performance.md#compilation-time-workaround-with-xla-flags) |
-| CC 7.x，如 V100 | 使用 `--flash_attention_implementation=xla` 走 XLA attention，并在 `XLA_FLAGS` 中加入 `--xla_disable_hlo_passes=custom-kernel-fusion-rewriter`，规避该架构的已知数值问题。 | [V100 说明](https://github.com/google-deepmind/alphafold3/blob/v3.0.3/docs/performance.md#nvidia-v100) · [7.x 的 XLA 设置](https://github.com/google-deepmind/alphafold3/blob/v3.0.3/docs/performance.md#cuda-capability-7x-gpus) · [attention 后端定义](https://github.com/google-deepmind/alphafold3/blob/v3.0.3/run_alphafold.py#L329-L339) · [AF3 启动时的强制检查](https://github.com/google-deepmind/alphafold3/blob/v3.0.3/run_alphafold.py#L901-L927) |
-| CC 6.x | 选择 `xla`。6.0 是此版本 AF3 的源码下限；仍需在具体 GPU 上验证驱动、依赖和推理结果。 | [上游其他硬件记录](https://github.com/google-deepmind/alphafold3/blob/v3.0.3/docs/performance.md#other-hardware-configurations) |
-
-### V100 的两个参数在哪里设置？
-
-使用本仓库的 `bash scripts/run.sh` 时，[GPU 启动脚本](scripts/gpu_run.py) 会识别 7.x 设备并自动设置两项，按原样使用 `job.json` 即可。直接运行官方 AF3 时，把它们放在启动命令中：
-
-| 设置 | 谁读取、起什么作用 | 在哪里写 |
-| --- | --- | --- |
-| `--flash_attention_implementation=xla` | AF3 读取这个命令行参数，选择 V100 支持的 XLA attention 实现。 | 接在 `python run_alphafold.py` 后面，与 `--json_path` 等参数同级。 |
-| `--xla_disable_hlo_passes=custom-kernel-fusion-rewriter` | XLA 编译器通过环境变量 `XLA_FLAGS` 读取它，跳过一个 GPU 内核融合优化步骤，规避 7.x 设备的已知数值问题。 | 原生运行时，在启动 Python 前将该选项加入 `XLA_FLAGS`。用 Docker 时，在 `docker run` 的镜像名**之前**加 `-e XLA_FLAGS=--xla_disable_hlo_passes=custom-kernel-fusion-rewriter`；如有其他必需的 XLA 选项，将它们一并放入同一变量。 |
-
-**复现 V100 32 GB 示例**时，下面这条命令显式启用实测的统一内存配置。两项 7.x 兼容参数由脚本自动加入。显存充足的作业可以直接用下一节的通用命令。
+脚本获取固定版本的官方源码，用上游 `uv.lock` 安装 Python 依赖，生成标准化学组分数据（CCD），最后列出 JAX 可见的 GPU，并打印 Python 和 AF3 入口的完整路径。默认安装在 `~/.local/share/af3_dep/`。已有 v3.0.3 环境可跳过安装，直接把下列 `PYTHON` 和 `AF3` 指向现有路径。后续在同一个 Bash 会话运行。
 
 ```bash
-TF_FORCE_UNIFIED_MEMORY=true XLA_PYTHON_CLIENT_PREALLOCATE=false XLA_CLIENT_MEM_FRACTION=2.0 \
-  bash scripts/run.sh examples/glp1_glp1r/job.json results/v100-01
-python3 examples/glp1_glp1r/verify.py results/v100-01/glp1_glp1r
+AF3_HOME="${AF3_HOME:-$HOME/.local/share/af3_dep}"
+PYTHON="${AF3_NATIVE_ENV:-$AF3_HOME/venv}/bin/python"
+AF3="${AF3_SOURCE_DIR:-$AF3_HOME/src/alphafold3-v3.0.3}/run_alphafold.py"
+JOB="$PWD/examples/glp1_glp1r/job.json"
+CACHE="$HOME/.cache/af3_dep/jax-v3.0.3"
+"$PYTHON" -c "import jax; print(jax.local_devices(backend='gpu'))"
 ```
 
-默认使用 GPU 显存，预分配比例为 `0.95`，适合独占卡。统一内存允许显存紧张时借用主存，发生换页会拖慢推理。上游统一内存示例比例为 `3.2`，本仓库的 V100 示例使用 `2.0`。这些比例描述内存预算，卡的物理显存容量固定。[官方显存设置](https://github.com/google-deepmind/alphafold3/blob/v3.0.3/docs/performance.md#gpu-memory) · [统一内存说明](https://github.com/google-deepmind/alphafold3/blob/v3.0.3/docs/performance.md#unified-memory)
-
-## 跑通第一个复合物
+**A100 / H100。** 沿用上游默认的 Triton attention，并按官方 Dockerfile 设置 XLA 编译选项。AF3 默认使用第一个可见 GPU；集群作业应保留调度器设置的 `CUDA_VISIBLE_DEVICES`。
 
 ```bash
-python3 examples/glp1_glp1r/verify.py
-bash scripts/run.sh examples/glp1_glp1r/job.json results/example-01
-python3 examples/glp1_glp1r/verify.py results/example-01/glp1_glp1r
+XLA_FLAGS="--xla_gpu_enable_triton_gemm=false" \
+  "$PYTHON" "$AF3" --json_path="$JOB" --model_dir="$MODEL_DIR" --output_dir="$OUT" \
+  --run_data_pipeline=false --num_diffusion_samples=1 --jax_compilation_cache_dir="$CACHE"
 ```
 
-A 链是人 GLP‑1R 成熟受体 24–463（440 aa），B 链是天然 GLP‑1(7–37) 游离酸（31 aa）。A 链使用随附的 7,479 条序列 A3M；B 链使用空 MSA，两条链均无模板。该例使用 seed 1 和一个扩散样本。验证程序会读取 AF3 输出，检查实际使用的受体 MSA、两条链的序列、采样设置、结构 CIF 和排名。重复试跑时换一个新的输出目录。
+**V100 32 GB。** 在参考机上使用下面这组参数。注意两项兼容参数的位置：`XLA_FLAGS` 放在 Python **前面**，让 XLA 编译器跳过在 7.x GPU 上有已知数值问题的优化步骤。`--flash_attention_implementation=xla` 放在脚本名**后面**，让 AF3 选用 V100 支持的 attention 实现。两项都在启动时设置，任务 JSON 保持原样。[官方 V100 记录](https://github.com/google-deepmind/alphafold3/blob/v3.0.3/docs/performance.md#nvidia-v100) · [7.x 编译参数](https://github.com/google-deepmind/alphafold3/blob/v3.0.3/docs/performance.md#cuda-capability-7x-gpus) · [AF3 源码检查](https://github.com/google-deepmind/alphafold3/blob/v3.0.3/run_alphafold.py#L901-L927)
 
-| 成功后看哪里 | 内容 |
+```bash
+XLA_FLAGS="--xla_disable_hlo_passes=custom-kernel-fusion-rewriter" \
+  XLA_PYTHON_CLIENT_PREALLOCATE=false TF_FORCE_UNIFIED_MEMORY=true XLA_CLIENT_MEM_FRACTION=2.0 \
+  "$PYTHON" "$AF3" --json_path="$JOB" --model_dir="$MODEL_DIR" --output_dir="$OUT" \
+  --flash_attention_implementation=xla --run_data_pipeline=false \
+  --num_diffusion_samples=1 --jax_compilation_cache_dir="$CACHE"
+```
+
+第二行是**可选的统一内存设置**。它允许显存紧张时使用主存，换页会降低速度。`2.0` 是这台 32 GB 卡使用的预算比例。首次预测还要编译，后续兼容作业可复用 `CACHE` 中的编译结果。[官方显存与统一内存说明](https://github.com/google-deepmind/alphafold3/blob/v3.0.3/docs/performance.md#unified-memory)
+
+## 验收与实测
+
+首次运行使用新的 `OUT` 目录。出现 `Done running 1 fold jobs` 后，可用系统 Python 3 验收示例。重复使用相同输出目录时，AF3 可能另建带时间戳的子目录，请以日志打印的路径为准。
+
+```bash
+python3 examples/glp1_glp1r/verify.py "$OUT/glp1_glp1r"
+```
+
+看到 `Output OK` 表示程序已核对运行时 `glp1_glp1r_data.json` 中的两条链和受体 MSA，确认排名表包含 seed 1 / sample 0 的有限分数，并检查了 `seed-1_sample-0/` 内的结构 CIF 坐标列。
+
+| V100 原生实测 | 记录 |
 | --- | --- |
-| `results/example-01/glp1_glp1r/seed-1_sample-0/` | 此次采样的结构 CIF 和置信度文件 |
-| `results/example-01/glp1_glp1r/glp1_glp1r_ranking_scores.csv` | 每个 seed/sample 的排序分数 |
-| `results/example-01/glp1_glp1r/glp1_glp1r_data.json` | 实际进入推理的输入，可检查 MSA 或复用 |
+| 环境 | Ubuntu 20.04.6、V100-SXM2 32 GB（计算能力 7.0）、驱动 570.195.03、Python 3.12.13、JAX/jaxlib 0.9.1、cuDNN 9.17.1.4 |
+| 2026-12-07 的示例结果 | 471 tokens，编译档位 512。已有编译缓存时，特征化 15.21 秒，模型推理 76.34 秒，排名分数 `0.9542274149613011`。 |
+| 验证范围 | 示例在已有原生环境完成推理和输出核验。干净节点从零安装、Docker 路线、A100/H100 和完整本地搜库均待本仓库实机验证。 |
 
-示例 A3M 来自 2026-07-17 通过 ColabFold 公共 MSA 服务对 P43220 24–463 的搜索。受体序列出处为 [UniProt P43220](https://www.uniprot.org/uniprotkb/P43220/entry)，肽序列来自[人胰高血糖素原 P01275](https://www.uniprot.org/uniprotkb/P01275/entry)。坐标的科学解释还需结合置信度和实验信息。
+**复现时常见的问题。** `nvidia-smi` 能看到卡，JAX 却报找不到 GPU 时，先确认使用了安装脚本打印的 Python，并在已分配 GPU 的计算节点运行。编译阶段主存不足，可用 `CMAKE_BUILD_PARALLEL_LEVEL=2 bash scripts/install.sh` 降低并发。若还需要复现参考机的 CCD，请在安装前设置 `AF3_CCD_GZ` 指向已保存的 `components.cif.gz`，并将 `AF3_CCD_SHA256` 设为解压后 CIF 的散列 `7d27a429c6f2c1d45c34f72f087bfbdcb0e3233dc37bb39cb9b94a44e1004d31`。普通安装会下载当时的 CCD，并将散列记入 `$AF3_HOME/ccd.sha256`。
 
-## 换成自己的任务
+## 换自己的序列或 MSA
 
-准备符合 AF3 格式的 `job.json`，为各链选择 MSA/模板策略。运行脚本按传入文件工作，无任何固定受体、配体或链名。只要输入本身符合 AF3 的规则，也可使用上游支持的核酸、配体和修饰。`*Path` 相对该 JSON 所在目录解析。种子由 JSON 的 `modelSeeds` 指定，每个种子的样本数由 `AF3_SAMPLES` 控制，脚本默认 1。
+- **手头有 A3M**：复制示例的 `job.json` 到任务目录，修改 `name`、每条链的 `sequence` 和 `modelSeeds`。在对应蛋白链填写 `"unpairedMsaPath": "my_protein.a3m"`，把 A3M 放在 JSON 旁边，首条查询序列要与该链序列一致。已有 `"unpairedMsa": ""` 时用路径字段替换它。多链可逐链提供比对，有配对信息可另用 `pairedMsaPath`。随后把原生命令中的 `JOB` 或 Docker 的 `/input` 挂载改到新任务，并使用新的输出目录。
+- **只有蛋白序列，希望先取得 A3M**：在装有 ColabFold 的独立环境中，把单条蛋白写入 `query.fasta`，执行 `colabfold_batch query.fasta msa_out --msa-only`。从 `msa_out` 中取该蛋白的 `.a3m`，按上一条接入 AF3。公共搜索服务会接收查询序列。[ColabFold 说明](https://github.com/sokrypton/ColabFold)
+- **由 AF3 在本地搜库**：准备一份只含目标链 `id` 和 `sequence` 的新蛋白任务，省略该链的 MSA 和模板字段；显式空字符串或 `templates: []` 会跳过对应搜索。运行官方源码根目录的 `bash fetch_databases.sh /data/af3_databases` 下载数据库（约 252 GB，展开约 630 GB）。把推理命令的 `--run_data_pipeline=false` 换成 `--run_data_pipeline=true --db_dir=/data/af3_databases`。Docker 还需在镜像名前加 `-v /data/af3_databases:/data/af3_databases:ro`；原生环境则需另在 `PATH` 准备兼容的 `jackhmmer`、`nhmmer`、`hmmalign`、`hmmsearch` 和 `hmmbuild`。输出的 `*_data.json` 可作为下一次直接推理的输入。[官方数据库说明](https://github.com/google-deepmind/alphafold3/blob/v3.0.3/docs/installation.md#obtaining-genetic-databases) · [JSON 输入规范](https://github.com/google-deepmind/alphafold3/blob/v3.0.3/docs/input.md)
 
-```bash
-bash scripts/run.sh work/my_job/job.json results/my-job-01
-# 需要每个 seed 五个样本时
-AF3_SAMPLES=5 bash scripts/run.sh work/my_job/job.json results/my-job-05
-```
+## 来源与许可
 
-有现成 A3M 可以直接推理；从序列开始的用户可选 ColabFold 外部搜索或完整的本地 AF3 数据管线。[怎样获取和使用自己的 MSA](docs/msa.md) · [官方 JSON 输入规范](https://github.com/google-deepmind/alphafold3/blob/v3.0.3/docs/input.md)
+示例 A 链来自人 GLP-1R，B 链来自人胰高血糖素原。受体 A3M 为 2026-07-17 用 ColabFold 公共服务搜索 P43220 的 24–463 位所得，保留了比对记录的原始标识。[GLP-1R / P43220](https://www.uniprot.org/uniprotkb/P43220/entry) · [胰高血糖素原 / P01275](https://www.uniprot.org/uniprotkb/P01275/entry) · [UniProt 条款](https://www.uniprot.org/help/license)
 
-## 许可与来源
-
-本仓库原创部署脚本和说明采用 [MIT 许可](LICENSE)。AF3 源码、模型权重、模型输出以及第三方数据分别适用上游条款。示例 A3M 含第三方序列比对记录，随文件保留原始序列标识。复用或再分发相关材料时请同时查看其来源条款。[AF3 源码许可](https://github.com/google-deepmind/alphafold3/blob/v3.0.3/LICENSE) · [权重条款](https://github.com/google-deepmind/alphafold3/blob/v3.0.3/WEIGHTS_TERMS_OF_USE.md) · [输出条款](https://github.com/google-deepmind/alphafold3/blob/v3.0.3/OUTPUT_TERMS_OF_USE.md) · [UniProt 使用条款](https://www.uniprot.org/help/license)
+部署脚本与中文说明采用本仓库的 MIT 许可。AlphaFold 3 源码、模型权重和输出分别遵循上游条款。[本仓库许可](LICENSE) · [AF3 源码许可](https://github.com/google-deepmind/alphafold3/blob/v3.0.3/LICENSE) · [权重条款](https://github.com/google-deepmind/alphafold3/blob/v3.0.3/WEIGHTS_TERMS_OF_USE.md) · [输出条款](https://github.com/google-deepmind/alphafold3/blob/v3.0.3/OUTPUT_TERMS_OF_USE.md)

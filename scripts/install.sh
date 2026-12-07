@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-source "$(dirname "$0")/env.sh"
-
 AF3_VERSION="v3.0.3"
 AF3_COMMIT="7b197fe859790fc3e04d03ea70dd0b9ba48881c9"
 AF3_ARCHIVE_SHA256="728725e0e8af486156f27c9abfee07c9c0b929dd87c1862488874dc5bd0a9ea5"
+AF3_HOME="${AF3_HOME:-$HOME/.local/share/af3_dep}"
+AF3_SOURCE_DIR="${AF3_SOURCE_DIR:-$AF3_HOME/src/alphafold3-$AF3_VERSION}"
+AF3_NATIVE_ENV="${AF3_NATIVE_ENV:-$AF3_HOME/venv}"
+AF3_PYTHON_BIN="$AF3_NATIVE_ENV/bin/python"
 AF3_PYTHON_ENV="${AF3_PYTHON_ENV:-$AF3_HOME/python312}"
 AF3_UV_BIN="${AF3_UV_BIN:-$AF3_PYTHON_ENV/bin/uv}"
 AF3_BUILD_DEPS_DIR="${AF3_BUILD_DEPS_DIR:-$AF3_HOME/build-deps}"
@@ -204,4 +206,4 @@ LIBCIFPP_DATA_DIR="$AF3_BUILD_DEPS_DIR/cifpp/rsrc" "$AF3_NATIVE_ENV/bin/build_da
   'import jax; devices = jax.local_devices(backend="gpu"); assert devices; print([(d.device_kind, d.compute_capability) for d in devices])'
 
 echo "Installed native AlphaFold 3 $AF3_VERSION ($AF3_COMMIT)."
-echo "No genetic databases were downloaded."
+printf 'Python: %s\nAF3 entry point: %s\n' "$AF3_PYTHON_BIN" "$AF3_SOURCE_DIR/run_alphafold.py"
