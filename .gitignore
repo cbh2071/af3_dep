@@ -1,0 +1,11 @@
+__pycache__/
+.venv/
+.env
+results/
+work/
+models/
+databases/
+*.bin
+*.bin.zst
+*.pem
+*.key

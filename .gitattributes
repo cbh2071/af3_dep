@@ -1,0 +1,5 @@
+* text=auto
+*.sh text eol=lf
+*.a3m -text
+*.json text eol=lf
+*.fasta text eol=lf
