@@ -4,7 +4,12 @@
 
 上游正式支持的单卡配置为 A100 80 GB 和 H100 80 GB。本仓库在 V100 32 GB 完成了示例预测；其他架构的本仓库验证范围见[环境与验收记录](docs/environment.md)。[官方硬件说明](https://github.com/google-deepmind/alphafold3/blob/v3.0.3/docs/performance.md#accelerator-hardware-requirements)
 
-## 首次安装
+## 选择安装方式
+
+- **服务器支持 GPU 容器**：可直接按官方 v3.0.3 指南构建镜像并运行预测。使用 Docker 的用户可从安装指南开始；集群提供 Singularity 的用户可直接看对应章节。V100 用户还需在启动容器时传入下文两项参数。[官方 Docker 安装与运行指南](https://github.com/google-deepmind/alphafold3/blob/v3.0.3/docs/installation.md) · [官方 Singularity 步骤](https://github.com/google-deepmind/alphafold3/blob/v3.0.3/docs/installation.md#running-using-singularity-instead-of-docker)
+- **服务器限制容器，或需要原生 Python 环境**：按下一节安装。已有匹配的 AF3 环境和权重时，可直接设置路径并运行示例。
+
+## 原生安装
 
 准备一台 Linux x86_64 GPU 节点，使用与 CUDA 12 运行环境兼容的 NVIDIA 驱动，备好 Conda、GCC/G++ 10 或更新版本、Git、Make、zlib 开发文件、curl、tar 和 gzip。安装阶段需要联网访问 Conda、PyPI、GitHub、GitLab 和 wwPDB。官方建议至少 64 GB 主存。以下命令均从本仓库根目录运行。[官方安装前提](https://github.com/google-deepmind/alphafold3/blob/v3.0.3/docs/installation.md)
 
@@ -29,6 +34,15 @@ bash scripts/install.sh
 | CC ≥ 8.0，如 A100、H100 | 默认 `--flash_attention_implementation=triton`。设置 `--xla_gpu_enable_triton_gemm=false` 规避编译时间过长；这项开关作用于矩阵乘法，Triton attention 仍可使用。 | [编译时间规避参数](https://github.com/google-deepmind/alphafold3/blob/v3.0.3/docs/performance.md#compilation-time-workaround-with-xla-flags) |
 | CC 7.x，如 V100 | 使用 `--flash_attention_implementation=xla` 走 XLA attention，并在 `XLA_FLAGS` 中加入 `--xla_disable_hlo_passes=custom-kernel-fusion-rewriter`，规避该架构的已知数值问题。 | [V100 说明](https://github.com/google-deepmind/alphafold3/blob/v3.0.3/docs/performance.md#nvidia-v100) · [7.x 的 XLA 设置](https://github.com/google-deepmind/alphafold3/blob/v3.0.3/docs/performance.md#cuda-capability-7x-gpus) · [attention 后端定义](https://github.com/google-deepmind/alphafold3/blob/v3.0.3/run_alphafold.py#L329-L339) · [AF3 启动时的强制检查](https://github.com/google-deepmind/alphafold3/blob/v3.0.3/run_alphafold.py#L901-L927) |
 | CC 6.x | 选择 `xla`。6.0 是此版本 AF3 的源码下限；仍需在具体 GPU 上验证驱动、依赖和推理结果。 | [上游其他硬件记录](https://github.com/google-deepmind/alphafold3/blob/v3.0.3/docs/performance.md#other-hardware-configurations) |
+
+### V100 的两个参数在哪里设置？
+
+使用本仓库的 `bash scripts/run.sh` 时，[GPU 启动脚本](scripts/gpu_run.py) 会识别 7.x 设备并自动设置两项，按原样使用 `job.json` 即可。直接运行官方 AF3 时，把它们放在启动命令中：
+
+| 设置 | 谁读取、起什么作用 | 在哪里写 |
+| --- | --- | --- |
+| `--flash_attention_implementation=xla` | AF3 读取这个命令行参数，选择 V100 支持的 XLA attention 实现。 | 接在 `python run_alphafold.py` 后面，与 `--json_path` 等参数同级。 |
+| `--xla_disable_hlo_passes=custom-kernel-fusion-rewriter` | XLA 编译器通过环境变量 `XLA_FLAGS` 读取它，跳过一个 GPU 内核融合优化步骤，规避 7.x 设备的已知数值问题。 | 原生运行时，在启动 Python 前将该选项加入 `XLA_FLAGS`。用 Docker 时，在 `docker run` 的镜像名**之前**加 `-e XLA_FLAGS=--xla_disable_hlo_passes=custom-kernel-fusion-rewriter`；如有其他必需的 XLA 选项，将它们一并放入同一变量。 |
 
 **复现 V100 32 GB 示例**时，下面这条命令显式启用实测的统一内存配置。两项 7.x 兼容参数由脚本自动加入。显存充足的作业可以直接用下一节的通用命令。
 
