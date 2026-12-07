@@ -200,9 +200,8 @@ CC="$AF3_CC" CXX="$AF3_CXX" CMAKE_ARGS="$CMAKE_ARGS" \
   "$AF3_UV_BIN" "${sync_args[@]}"
 LIBCIFPP_DATA_DIR="$AF3_BUILD_DEPS_DIR/cifpp/rsrc" "$AF3_NATIVE_ENV/bin/build_data"
 
-XLA_FLAGS="--xla_disable_hlo_passes=custom-kernel-fusion-rewriter" \
-  "$AF3_PYTHON_BIN" -c \
-  'import jax; devices = jax.devices(); print(devices); assert any(device.platform == "gpu" for device in devices)'
+"$AF3_PYTHON_BIN" -c \
+  'import jax; devices = jax.local_devices(backend="gpu"); assert devices; print([(d.device_kind, d.compute_capability) for d in devices])'
 
 echo "Installed native AlphaFold 3 $AF3_VERSION ($AF3_COMMIT)."
 echo "No genetic databases were downloaded."
