@@ -2,7 +2,7 @@
 
 在 Linux 上用 NVIDIA GPU 跑通官方 **AlphaFold 3 v3.0.3**。服务器能运行 GPU Docker，可以直接用官方镜像构建配方；集群限制容器，可以用本仓库的 `scripts/install.sh` 安装到个人目录。两种方式都直接运行官方 `run_alphafold.py`。
 
-下文用人 **GLP-1 与 GLP-1R** 演示完整输入、单次预测和结果验收。示例已附受体 MSA，在一张 V100 32 GB 上跑通过，不需要下载序列数据库。
+下文用人 **GLP-1 与 GLP-1R** 演示如何准备输入、运行一次预测并查看结构。示例已附受体 MSA，在一张 V100 32 GB 上跑通过，不需要下载序列数据库。
 
 ## 开始前
 
@@ -85,15 +85,9 @@ XLA_FLAGS="--xla_disable_hlo_passes=custom-kernel-fusion-rewriter" \
 
 第二行是**可选的统一内存设置**。它允许显存紧张时使用主存，换页会降低速度。`2.0` 是这台 32 GB 卡使用的预算比例。首次预测还要编译，后续兼容作业可复用 `CACHE` 中的编译结果。[官方显存与统一内存说明](https://github.com/google-deepmind/alphafold3/blob/v3.0.3/docs/performance.md#unified-memory)
 
-## 验收与实测
+## 查看预测结果
 
-首次运行使用新的 `OUT` 目录。出现 `Done running 1 fold jobs` 后，可用系统 Python 3 验收示例。重复使用相同输出目录时，AF3 可能另建带时间戳的子目录，请以日志打印的路径为准。
-
-```bash
-python3 examples/glp1_glp1r/verify.py "$OUT/glp1_glp1r"
-```
-
-看到 `Output OK` 表示程序已核对运行时 `glp1_glp1r_data.json` 中的两条链和受体 MSA，确认排名表包含 seed 1 / sample 0 的有限分数，并检查了 `seed-1_sample-0/` 内的结构 CIF 坐标列。
+预测结束后，打开日志中打印的输出目录。本例的结构 CIF 位于 `glp1_glp1r/seed-1_sample-0/`。需要查看受体实际使用的 MSA 时，打开同一作业的 `glp1_glp1r_data.json`，查看 A 链的 `unpairedMsa` 字段。
 
 | V100 原生实测 | 记录 |
 | --- | --- |
